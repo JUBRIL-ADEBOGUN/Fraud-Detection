@@ -14,7 +14,7 @@ COPY requirements.txt .
 
 # Compile all dependencies into binary .whl files and save them to /wheels
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
-    pip wheel --no-cache-dir --no-deps --wheel-dir /wheels -r requirements.txt
+    pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
 
 # ==========================================
 # STAGE 2: Final Runtime Image
@@ -37,11 +37,12 @@ RUN useradd -m -u 1000 appuser
 
 # Copy ONLY the compiled wheels from Stage 1
 COPY --from=builder /wheels /wheels
+COPY requirements.txt /app/requirements.txt
 
-# Install the pre-compiled packages targeting ONLY .whl files
-# Added --root-user-action=ignore to suppress the annoying pip root warning
+# Install from the wheelhouse so pip resolves the declared dependency set offline.
 RUN pip install --no-cache-dir --upgrade pip setuptools --root-user-action=ignore && \
-    pip install --no-cache-dir /wheels/*.whl --root-user-action=ignore && \
+    pip install --no-cache-dir --no-index --find-links=/wheels \
+    -r requirements.txt --root-user-action=ignore && \
     rm -rf /wheels
 
 # Copy application code and set ownership

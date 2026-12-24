@@ -1,155 +1,106 @@
-***
+# Xente Fraud Detection
 
-# 🚀 Enterprise Fraud Detection System: Xente (Fintech)
+Time-aware fraud classification for the Xente mobile-money transaction dataset. This repository provides validated training data ingestion, chronological model evaluation, MLflow experiment tracking, an inference API, and an Azure Machine Learning candidate-training pipeline.
 
-![Python](https://img.shields.io/badge/Python-3.10-blue.svg)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.103-009688.svg)
-![XGBoost](https://img.shields.io/badge/XGBoost-2.0-red.svg)
-![MLflow](https://img.shields.io/badge/MLflow-Tracking-blue)
-![Docker](https://img.shields.io/badge/Docker-Containerized-2496ED.svg)
-![CI/CD](https://img.shields.io/badge/CI%2FCD-GitHub_Actions-2088FF.svg)
+## What this project does
 
-## 📌 Project Overview
-This project is an end-to-end, production-ready Machine Learning pipeline designed to detect fraudulent financial transactions in real-time. Built using the **Xente Fraud Detection Challenge** dataset (Ugandan Mobile Money/E-commerce), it handles high-cardinality categorical data, extreme class imbalance, and real-world temporal dynamics.
+- Validates the expected transaction schema with Pandera before Azure ML training.
+- Splits by unique transaction timestamps into chronological train, validation, and holdout windows.
+- Builds customer and provider history features from strictly earlier transactions; same-timestamp transactions do not leak information to one another.
+- Tunes XGBoost parameters and a decision threshold on the validation window with Optuna, then refits on train plus validation and evaluates once on the final holdout.
+- Tracks parameters, metrics, data hash, model signature, tuning trials, and evaluation plots in MLflow.
+- Registers a passing Azure ML model as a **candidate** only. Production promotion and deployment require separate review and are not automated.
 
-Unlike standard exploratory data science projects, this repository implements **MLOps best practices**, including a custom Scikit-Learn feature engineering pipeline, MLflow experiment tracking, a FastAPI real-time serving layer, Docker containerization, and automated CI/CD pipelines via GitHub Actions.
+The reported competition metric is weighted F1. Fraud precision, fraud recall, and average precision are also recorded because weighted F1 can obscure minority-class performance.
 
-## 🏗️ Architecture & Tech Stack
-*   **Machine Learning**: Scikit-Learn (Pipelines, Custom Transformers), XGBoost
-*   **Experiment Tracking**: MLflow (Parameters, Metrics, Artifacts, Model Signatures)
-*   **Model Explainability**: SHAP (TreeExplainer)
-*   **Real-Time API Serving**: FastAPI, Pydantic, Uvicorn
-*   **Containerization**: Docker
-*   **CI/CD**: GitHub Actions (Black, Flake8, Docker Build & Push to DockerHub)
+## Repository layout
 
-## 🧠 Data Strategy & Feature Engineering
-Real-world fraud is adversarial and rapid. Raw IDs (`TransactionId`, `BatchId`) were intentionally dropped to prevent model overfitting (memorization) and ensure robust generalization to "zero-day" accounts. 
-
-Instead, a custom `XentePreprocessor` was built to extract **Velocity and Frequency Features**, bridging the gap between batch training and real-time inference:
-*   **Temporal Engineering**: Extracted hour, day of week, and day of month from raw datetimes.
-*   **Customer Velocity**: Mapped historical transaction counts (`Customer_Transaction_Count`).
-*   **Behavioral Anomaly Detection**: Calculated the `Amount_to_Customer_Avg_Ratio` to instantly flag transactions that deviate severely from a specific customer's historical spending baseline.
-
-## 📊 Model Performance
-Optimized strictly for the **Area Under the Precision-Recall Curve (AUPRC)** to handle extreme class imbalance (fraud = <0.2% of data).
-
-*   **Primary Metric (AUPRC):** `0.841`
-*   **Recall:** Captures `97%` of all fraudulent transactions.
-*   **False Positive Rate:** `0.026%` (Falsely flags less than one-tenth of one percent of legitimate transactions, ensuring extremely low customer friction/churn).
-
-*(Precision-Recall curves, Normalized Confusion Matrices, and SHAP Summary plots are automatically tracked and saved as artifacts in the MLflow tracking server).*
-
----
-
-## 📂 Repository Structure
 ```text
-├── .github/workflows/
-│   └── ci.yml                # Automated Linting, Docker Build, and Hub Push
-├── data/
-│   ├── raw/                  # training.csv (Ignored in git)
-├── notebooks/
-│   └── 02_xente_experiment.ipynb # EDA, Optuna Tuning, SHAP Explainability
-├── reports/                  # Confusion Matrix, PR Curves (Ignored in git)
-├── src/
-│   ├── features.py           # Custom OOP Scikit-Learn Transformer
-│   ├── train.py              # Model Training & MLflow Artifact Logging
-│   └── serve.py              # FastAPI Application & Pydantic Schemas
-├── Dockerfile                # Production Container definition
-├── requirements.txt          # Pinned dependencies
-└── README.md
+src/
+  features.py          Event-time preprocessing and chronological splits
+  train.py             Optuna/XGBoost training and MLflow logging
+  serve.py             FastAPI model-serving endpoints
+  azure_steps.py       Data validation and candidate registration
+  azure_pipeline.py    Azure ML data-asset and pipeline commands
+azure_ml/
+  Dockerfile           Azure ML training environment
+  requirements.txt     Azure ML SDK dependencies
+tests/                 Focused preprocessing, API, and pipeline tests
 ```
 
----
+## Local training
 
-## ⚙️ Local Development Setup
+Use Python 3.11 and keep the dataset out of Git:
 
-**1. Clone the repository and set up a virtual environment:**
-```bash
-git clone https://github.com/yourusername/fraud-detection-api.git
-cd fraud-detection-api
-python -m venv .venv
-source .venv/bin/activate  # On Windows use: .venv\Scripts\activate
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-**2. Install dependencies:**
-```bash
-pip install -r requirements.txt
+Place the source CSV at `data/raw/train.csv`, then run:
+
+```powershell
+python src/train.py --trials 20
 ```
 
-**3. Train the Model & Track with MLflow:**
-Ensure the raw data is located at `data/raw/train.csv`, then run:
-```bash
-python src/train.py
-```
-*(This will generate a local SQLite `mlflow.db` and an `mlruns/` directory. Copy the **Run ID** printed in the terminal).*
+Training writes an MLflow run to the local `mlflow.db` tracking store by default, creates evaluation plots under `reports/`, and emits the holdout metrics as JSON. The `--trials` option controls the number of Optuna trials; use a fixed seed (`--seed`) for repeatable sampling.
 
-**4. Start the FastAPI Server:**
-Update the `MODEL_URI` in `src/serve.py` with your Run ID, then launch the server:
-```bash
-uvicorn src.serve:app --reload --host 0.0.0.0 --port 8000
+To run tests and lint:
+
+```powershell
+python -m pytest
+python -m pip install ruff
+python -m ruff check src tests
 ```
 
----
+## Azure ML candidate workflow
 
-## 🐳 Docker Deployment
+Create an Azure ML workspace and compute cluster, configure a credential supported by `DefaultAzureCredential`, and set:
 
-The application is fully containerized. You can build and run it without requiring any local Python environments.
-
-**Build the image:**
-```bash
-docker build -t xente-fraud-api:latest .
+```powershell
+$env:AZURE_SUBSCRIPTION_ID = "<subscription-id>"
+$env:AZURE_RESOURCE_GROUP = "<resource-group>"
+$env:AZURE_ML_WORKSPACE = "<workspace-name>"
 ```
 
-**Run the container:**
-```bash
-docker run -p 8000:8000 xente-fraud-api:latest
+Register a local, validated CSV as an immutable versioned Azure ML data asset:
+
+```powershell
+python src/azure_pipeline.py register-data --data data/raw/train.csv --name xente-transactions --version 1
 ```
 
----
+Submit training against that asset:
 
-## 🔄 CI/CD Pipeline
-This repository uses a robust GitHub Actions workflow defined in `.github/workflows/ci.yml`. 
-Upon a push or pull request to the `main` branch, the pipeline automatically:
-1. Provisions an Ubuntu runner and sets up Python 3.10.
-2. Formats code using **Black** and lints via **Flake8**.
-3. Builds the Docker container to ensure environment integrity.
-4. **(On Push to Main):** Authenticates and pushes the successfully built image to **Docker Hub** tagged with both `latest` and the specific commit `SHA`.
-
----
-
-## 📡 API Usage & Documentation
-
-Once the server is running (either locally or via Docker), navigate to `http://127.0.0.1:8000/docs` to view the interactive Swagger UI.
-
-### Example Request (`POST /predict`)
-```bash
-curl -X 'POST' \
-  'http://127.0.0.1:8000/predict' \
-  -H 'accept: application/json' \
-  -H 'Content-Type: application/json' \
-  -d '{
-  "TransactionId": "TransactionId_51888",
-  "CustomerId": "CustomerId_1",
-  "ProviderId": "ProviderId_4",
-  "ProductId": "ProductId_10",
-  "ProductCategory": "airtime",
-  "ChannelId": "ChannelId_2",
-  "Amount": -10000.0,
-  "Value": 10000.0,
-  "TransactionStartTime": "2018-11-21T16:49:14Z",
-  "PricingStrategy": 4
-}'
+```powershell
+python src/azure_pipeline.py submit `
+  --data azureml:xente-transactions:1 `
+  --compute <existing-compute-name> `
+  --minimum-weighted-f1 <reviewed-baseline> `
+  --trials 20
 ```
 
-### Example Response (`200 OK`)
-```json
-{
-  "transaction_id": "TransactionId_51888",
-  "Product_Category": "airtime",
-  "fraudResult": false,
-  "fraud_probability": 0.00004561
-}
+The Azure ML pipeline validates the input, trains and evaluates the candidate, then registers it only if the final chronological holdout weighted F1 passes the configured gate. Registration is candidate-only; this code does not deploy or promote a model.
+
+The GitHub Actions workflow runs tests and lint for pull requests and pushes. Azure submission is manual (`workflow_dispatch`) and uses GitHub OIDC. Configure the Azure federated credential and repository settings for `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and the `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_ML_WORKSPACE`, and `AZURE_ML_COMPUTE` variables. The dataset must already exist as an Azure ML data asset.
+
+## Serving
+
+The API requires an explicit MLflow model URI. For example, point `MLFLOW_MODEL_URI` at a run artifact or registered model and configure `MLFLOW_TRACKING_URI` for the tracking store:
+
+```powershell
+$env:MLFLOW_TRACKING_URI = "<tracking-uri>"
+$env:MLFLOW_MODEL_URI = "<model-uri>"
+uvicorn src.serve:app --host 0.0.0.0 --port 8000
 ```
 
-***
-*Developed with a focus on scalable MLOps, behavioral feature engineering, and robust software architecture.*
+- `GET /health/live` reports process liveness.
+- `GET /health/ready` returns success only after a model is loaded.
+- `POST /predict` validates transaction input and returns the model probability and saved decision threshold.
+
+The fitted preprocessor retains the training history as its scoring baseline. A continuously updated online feature store, streaming history refresh, deployment automation, drift monitoring, and human production approval workflow are not implemented here; do not treat the batch history baseline as a real-time feature store.
+
+## Data and performance claims
+
+Do not commit the competition dataset, credentials, MLflow databases, or generated local artifacts. Evaluation numbers should come from a recorded run and its exact data hash/split; there are no hard-coded performance claims because scores depend on the dataset version and tuning configuration.

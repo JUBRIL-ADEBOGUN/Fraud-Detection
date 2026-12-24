@@ -21,3 +21,10 @@ __pycache__/
 # Secrets and MLflow
 .env
 mlruns/
+mlflow.db
+mlflow.db-shm
+mlflow.db-wal
+.pytest_cache/
+.ruff_cache/
+reports/*.png
+!reports/.gitkeep
