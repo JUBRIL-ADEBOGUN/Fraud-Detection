@@ -1,7 +1,7 @@
 # ==========================================
 # STAGE 1: Builder (Compiles dependencies)
 # ==========================================
-FROM python:3.12-slim AS builder
+FROM python:3.11-slim AS builder
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
 # ==========================================
 # STAGE 2: Final Runtime Image
 # ==========================================
-FROM python:3.12-slim
+FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
